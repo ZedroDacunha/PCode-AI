@@ -9,3 +9,10 @@ coverage/
 .env.*
 *.log
 .DS_Store
+
+# Python, dados de treino locais e pesos gerados
+.venv/
+__pycache__/
+*.py[cod]
+pcode-backend/dataset/
+pcode-backend/checkpoints/
