@@ -20,6 +20,8 @@ from model import VoxelCodeGPT, VoxelConfig
 from tokenizer import CodeTokenizer
 
 CHECKPOINTS = Path(__file__).resolve().parent / "checkpoints"
+DEFAULT_VERSION = "voxelcraft-v0.2"
+DEFAULT_STEPS = 2500
 logger = logging.getLogger("uvicorn.error")
 
 
@@ -64,6 +66,10 @@ class ModelManager:
         self.directory.mkdir(parents=True, exist_ok=True)
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
         self._lock = Lock()
+
+        # Auto-treinar o voxelcraft-v0.2 se não existir.
+        self._auto_train_if_missing()
+
         for path in self.checkpoints().values():
             try:
                 self._active = self._read(path)
@@ -72,8 +78,21 @@ class ModelManager:
                 logger.warning("Checkpoint ignorado (%s): %s", path.name, exc)
         tokenizer = CodeTokenizer()
         network = VoxelCodeGPT(VoxelConfig(vocab_size=tokenizer.vocab_size))
-        self._active = ActiveModel("voxelcraft-v0.1", network.to(self.device).eval(), tokenizer, False)
+        self._active = ActiveModel(DEFAULT_VERSION, network.to(self.device).eval(), tokenizer, False)
         logger.warning("Nenhum checkpoint válido. Pesos aleatórios; execute train.py antes de conversar.")
+
+    def _auto_train_if_missing(self) -> None:
+        """Executa o treino automaticamente se o checkpoint padrão não existir."""
+        target = self.directory / f"{DEFAULT_VERSION}.pt"
+        if target.is_file() and target.stat().st_size > 0:
+            return
+        logger.info("Checkpoint %s não encontrado. Iniciando treino automático...", DEFAULT_VERSION)
+        try:
+            from train import treinar_modelo
+            treinar_modelo(version=DEFAULT_VERSION, steps=DEFAULT_STEPS)
+            logger.info("Treino automático concluído com sucesso.")
+        except Exception as exc:
+            logger.error("Falha no treino automático: %s", exc)
 
     def checkpoints(self) -> dict[str, Path]:
         files = [path for path in self.directory.glob("*.pt") if path.is_file() and not path.is_symlink()]
@@ -84,7 +103,7 @@ class ModelManager:
         state = torch.load(path, map_location="cpu", weights_only=True)
         tokenizer = CodeTokenizer(state["tokenizer"])
         config = VoxelConfig(**state["config"])
-        if config.vocab_size != tokenizer.vocab_size or state["step"] < 1:
+        if config.vocab_size != tokenizer.vocab_size or state.get("step", 0) < 1:
             raise ValueError("Vocabulário incompatível ou treino vazio.")
         network = VoxelCodeGPT(config)
         network.load_state_dict(state["model_state_dict"], strict=True)
@@ -241,7 +260,7 @@ def stream_response(active: ActiveModel, request: ChatRequest, prompt: str) -> I
     yield sse({"type": "done"})
 
 
-app = FastAPI(title="PCode AI", version="0.1")
+app = FastAPI(title="PCode AI", version="0.2")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"], allow_credentials=False, allow_methods=["GET", "POST"], allow_headers=["*"],
