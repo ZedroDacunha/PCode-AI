@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { CircleAlert, CircleCheck, X } from 'lucide-react'
+import { CircleAlert, CircleCheck, X, Zap } from 'lucide-react'
 import CommandInput, { type InputHandle } from './components/CommandInput'
 import Header from './components/Header'
 import Sidebar from './components/Sidebar'
 import TerminalOutput from './components/TerminalOutput'
-import { checkHealth, sendPromptStream } from './services/aiClient'
+import { checkHealth, loadCheckpoint, sendPromptStream, type ApiHealth } from './services/aiClient'
 import {
   filePaths, formatTree, importProjectFiles, listFiles, openProjectDirectory, readFile,
   readOriginal, searchInFiles, validateEdit, writeFile,
@@ -15,7 +15,7 @@ import type {
 } from './types/terminal'
 import { parseCommand, referencedPaths } from './utils/commandParser'
 import { countLines, quantity } from './utils/format'
-import { loadSetting, normalizeApiUrl, saveSetting, validateModel } from './utils/settings'
+import { DEFAULT_MODEL, loadSetting, normalizeApiUrl, saveSetting, validateModel } from './utils/settings'
 
 type Feedback = Omit<Extract<Output, { kind: 'notice' }>, 'kind'>
 
@@ -51,7 +51,10 @@ async function executeTool(call: ToolCall, signal: AbortSignal, sample?: string)
 
 export default function App() {
   const [apiUrl, setApiUrl] = useState(() => loadSetting('api'))
-  const [model, setModel] = useState(() => loadSetting('model'))
+  const [model, setModel] = useState(() => {
+    const saved = loadSetting('model')
+    return saved === DEFAULT_MODEL ? 'voxelcraft-v0.1' : saved
+  })
   const [status, setStatus] = useState<ApiStatus>('checking')
   const [menu, setMenu] = useState<HeaderMenu>(null)
   const [workspace, setWorkspace] = useState<Workspace | null>(null)
@@ -59,8 +62,12 @@ export default function App() {
   const [entries, setEntries] = useState<Entry[]>([])
   const [feedback, setFeedback] = useState<Feedback | null>(null)
   const [operation, setOperation] = useState<'stream' | 'folder' | 'local' | null>(null)
-  const busy = operation !== null
-  const canReset = !busy || operation === 'stream'
+  const [autoApply, setAutoApply] = useState(false)
+  const [writing, setWriting] = useState(false)
+  const busy = operation !== null || writing
+  const canReset = !writing && (!operation || operation === 'stream')
+  const authorizedFolder = useRef<number | null>(null)
+  const apiInfo = useRef<ApiHealth | null>(null)
   const history = useRef<ChatMessage[]>([])
   const sequence = useRef(0)
   const input = useRef<InputHandle>(null)
@@ -78,14 +85,34 @@ export default function App() {
     append({ kind: 'notice', text, tone })
   }, [append])
 
+  function authorizeAutoApply(enabled: boolean) {
+    // O callback do stream consulta esta referência também após uma revogação durante a geração.
+    authorizedFolder.current = enabled && workspace && !workspace.readOnly ? workspace.id : null
+    setAutoApply(authorizedFolder.current !== null)
+  }
+
+  function toggleAutoApply() {
+    if (!workspace || workspace.readOnly) return
+    authorizeAutoApply(!autoApply)
+    setFeedback(autoApply
+      ? { text: 'Auto-aplicar desligado. Revise cada alteração antes de gravar.', tone: 'info' }
+      : { text: `A API poderá criar e sobrescrever arquivos em ${workspace.name} sem revisão nesta conversa.`, tone: 'warning' })
+  }
+
+  function syncApi(info: ApiHealth) {
+    apiInfo.current = info
+    setStatus(info.online ? 'online' : 'offline')
+    if (info.model) setModel(info.model)
+  }
+
   async function verify(url: string) {
     health.current?.abort()
     const controller = new AbortController()
     health.current = controller
     setStatus('checking')
-    const online = await checkHealth(url, controller.signal)
-    if (!controller.signal.aborted) setStatus(online ? 'online' : 'offline')
-    return online
+    const info = await checkHealth(url, controller.signal)
+    if (!controller.signal.aborted) syncApi(info)
+    return info
   }
 
   useEffect(() => {
@@ -121,6 +148,7 @@ export default function App() {
 
   function newChat() {
     if (!canReset) return
+    authorizeAutoApply(false)
     stream.current?.abort()
     stream.current = null
     history.current = []
@@ -137,6 +165,7 @@ export default function App() {
     setFeedback(null)
     try {
       const folder = imported ? await importProjectFiles(imported) : await openProjectDirectory()
+      authorizeAutoApply(false)
       history.current = []
       setEntries(current => current.map(entry => entry.kind === 'edit' && entry.review.status === 'pending' && !entry.review.simulation
         ? { ...entry, review: { ...entry.review, status: 'expired' } } : entry))
@@ -178,14 +207,18 @@ export default function App() {
     let answerId: number | null = null
     let answer = ''
     let online = false
+    let fullContext = true
+    const seenFiles = new Map<string, string>()
     const callbacks: StreamCallbacks = {
       apiUrl, signal,
       onConnection(connected) {
         health.current?.abort()
         online = connected
+        if (!connected) authorizeAutoApply(false)
         setStatus(connected ? 'online' : 'offline')
       },
       onNotice(text) {
+        fullContext = false
         answerId = null
         notice(text, demo ? 'info' : 'warning')
       },
@@ -206,6 +239,7 @@ export default function App() {
         try {
           const [result, summary] = await executeTool(call, signal, sample)
           signal.throwIfAborted()
+          if (call.name === 'read_file' && typeof result === 'string') seenFiles.set(call.arguments.path, result)
           append({ kind: 'tool', call, summary, failed: false })
           return result
         } catch (error) {
@@ -216,15 +250,26 @@ export default function App() {
       async onFileEdit(edit, sample) {
         answerId = null
         validateEdit(edit.path, edit.new_content)
-        const original = sample ?? (workspace ? await readOriginal(edit.path) : null)
+        const indexed = workspace?.paths.includes(edit.path)
+        const original = sample ?? (indexed ? await readFile(edit.path) : workspace ? await readOriginal(edit.path) : null)
         signal.throwIfAborted()
         if (original === edit.new_content) {
           notice(`Nenhuma diferença em ${edit.path}.`)
           return
         }
-        append({ kind: 'edit', review: {
+        const changed = seenFiles.has(edit.path) && seenFiles.get(edit.path) !== original
+        const unseen = original !== null && !seenFiles.has(edit.path)
+        const automatic = online && !demo && sample === undefined && fullContext && workspace &&
+          !workspace.readOnly && authorizedFolder.current === workspace.id
+        const review: Review = {
           ...edit, original, projectId: workspace?.id ?? null, simulation: sample !== undefined, status: 'pending',
-        } })
+        }
+        if (changed) review.error = 'O arquivo mudou durante a resposta. Revise a versão atual antes de aplicar.'
+        else if (automatic && unseen) review.error = 'A IA não leu este arquivo. Revise a substituição antes de aplicar.'
+        const id = append({ kind: 'edit', review })
+        if (automatic && !review.error && await saveReview(id, review)) {
+          seenFiles.set(edit.path, edit.new_content)
+        }
       },
     }
     try {
@@ -234,6 +279,7 @@ export default function App() {
         const paths = referencedPaths(prompt, workspace?.paths ?? [])
         const files = await Promise.all(paths.map(async path => ({ path, content: await readFile(path) })))
         signal.throwIfAborted()
+        for (const file of files) seenFiles.set(file.path, file.content)
         await sendPromptStream({
           prompt, history: history.current, model, workspace_tree: workspace?.tree ?? null, attached_files: files,
         }, callbacks)
@@ -259,28 +305,37 @@ export default function App() {
       ? { ...entry, review: { ...entry.review, ...patch } } : entry))
   }
 
-  async function reviewEdit(id: number, approve: boolean) {
-    const item = entries.find(entry => entry.id === id)
-    if (busy || item?.kind !== 'edit' || item.review.status !== 'pending') return
-    const review = item.review
-    if (!approve || review.simulation) {
-      updateReview(id, { status: approve ? 'applied' : 'rejected', error: undefined })
-      input.current?.focus()
-      return
-    }
-    if (review.projectId === null || review.projectId !== workspace?.id || workspace.readOnly) return
-    setOperation('local')
+  async function saveReview(id: number, review: Review): Promise<boolean> {
+    if (review.simulation || review.projectId === null || review.projectId !== workspace?.id || workspace.readOnly) return false
+    setWriting(true)
     updateReview(id, { status: 'saving', error: undefined })
     try {
       const folder = await writeFile(review.path, review.new_content, { projectId: review.projectId, original: review.original })
       setWorkspace(folder)
       updateReview(id, { status: 'applied' })
+      notice(`✅ Alteração aplicada em ${review.path}`, 'success')
+      return true
     } catch (error) {
-      updateReview(id, { status: 'pending', error: errorText(error) })
+      authorizeAutoApply(false)
+      const permission = error instanceof DOMException && ['SecurityError', 'NotAllowedError'].includes(error.name)
+      updateReview(id, { status: 'pending', error: permission
+        ? 'O navegador exige permissão de escrita. Clique em Aplicar alteração para autorizar.'
+        : errorText(error) })
+      return false
     } finally {
-      setOperation(null)
-      input.current?.focus()
+      setWriting(false)
     }
+  }
+
+  async function reviewEdit(id: number, approve: boolean) {
+    const item = entries.find(entry => entry.id === id)
+    if (busy || item?.kind !== 'edit' || item.review.status !== 'pending') return
+    if (!approve || item.review.simulation) {
+      updateReview(id, { status: approve ? 'applied' : 'rejected', error: undefined })
+    } else {
+      await saveReview(id, item.review)
+    }
+    input.current?.focus()
   }
 
   async function run(text: string) {
@@ -321,24 +376,39 @@ export default function App() {
         case '/api': {
           const url = normalizeApiUrl(argument)
           if (url !== apiUrl) history.current = []
+          authorizeAutoApply(false)
           setApiUrl(url)
           const saved = saveSetting('api', url)
           setOperation('local')
-          const online = await verify(url)
-          const result = online ? 'API conectada.' : 'API offline. Modo de simulação ativo.'
-          setFeedback({ text: saved ? result : `${result} URL salva apenas nesta sessão.`, tone: online ? 'success' : 'warning' })
+          const info = await verify(url)
+          const result = !info.online ? 'API offline. Modo de simulação ativo.'
+            : info.trained === false ? 'API conectada. Nenhum checkpoint treinado foi carregado.'
+            : `API conectada${info.model ? `: ${info.model}` : ''}.`
+          setFeedback({ text: saved ? result : `${result} URL salva apenas nesta sessão.`, tone: info.online ? 'success' : 'warning' })
           break
         }
         case '/model': {
-          const model = validateModel(argument)
-          setModel(model)
-          const saved = saveSetting('model', model)
-          setFeedback({ text: `Modelo ativo: ${model}${saved ? '' : ' (apenas nesta sessão)'}`, tone: 'success' })
+          const requested = validateModel(argument)
+          authorizeAutoApply(false)
+          let selected = requested
+          if (status === 'online' && !(apiInfo.current?.online && !apiInfo.current.model)) {
+            setOperation('local')
+            const info = await loadCheckpoint(apiUrl, requested)
+            syncApi(info)
+            selected = info.model ?? requested
+          }
+          if (selected !== model) history.current = []
+          setModel(selected)
+          const saved = saveSetting('model', selected)
+          const label = status === 'online' ? 'Modelo ativo' : 'Modelo selecionado para a próxima conexão'
+          setFeedback({ text: `${label}: ${selected}${saved ? '' : ' (apenas nesta sessão)'}`, tone: 'success' })
           break
         }
       }
     } catch (error) {
-      setFeedback({ tone: 'error', text: errorText(error) })
+      const available = name === '/model' ? apiInfo.current?.checkpoints : null
+      const hint = available?.length ? ` Disponíveis: ${available.join(', ')}.` : ''
+      setFeedback({ tone: 'error', text: errorText(error) + hint })
     } finally {
       setOperation(null)
       input.current?.focus()
@@ -377,9 +447,23 @@ export default function App() {
             onCommand={run} onReview={reviewEdit} onSuggest={(text, chooseFile) => input.current?.suggest(text, chooseFile)}
           />
           <div className="composer-dock">
-            <div className="mx-auto w-full max-w-3xl">
+            <div className="relative mx-auto w-full max-w-3xl">
               <CommandInput ref={input} workspace={workspace} streaming={operation === 'stream'} disabled={busy}
                 onCommand={run} onCancel={() => stream.current?.abort()} />
+              {workspace && !workspace.readOnly && (
+                <button
+                  type="button" role="switch" aria-label="Auto-aplicar" aria-checked={autoApply}
+                  title="Auto-aplicar as edições da API nesta pasta, sem revisão prévia"
+                  className={`absolute bottom-[13px] right-[54px] flex h-8 items-center gap-1.5 rounded-lg px-1.5 text-xs font-medium hover:bg-white/[.07] sm:bottom-4 sm:right-[60px] ${autoApply ? 'text-emerald-300' : 'text-muted'}`}
+                  disabled={busy && !autoApply} onClick={toggleAutoApply}
+                >
+                  <Zap size={14} className="min-[380px]:hidden" />
+                  <span className="max-[379px]:sr-only">Auto-aplicar</span>
+                  <span className={`flex h-4 w-7 items-center rounded-full p-0.5 transition-colors ${autoApply ? 'bg-emerald-500' : 'bg-zinc-600'}`}>
+                    <span className={`h-3 w-3 rounded-full bg-white transition-transform ${autoApply ? 'translate-x-3' : ''}`} />
+                  </span>
+                </button>
+              )}
             </div>
           </div>
         </main>
