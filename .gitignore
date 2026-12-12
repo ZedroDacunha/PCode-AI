@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.cache/
+.vite/
+coverage/
+*.tsbuildinfo
+*.local
+.env
+.env.*
+*.log
+.DS_Store
