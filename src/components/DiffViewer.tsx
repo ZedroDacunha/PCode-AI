@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { diffLines } from 'diff'
-import { Check, FileDiff, LoaderCircle, X } from 'lucide-react'
+import { Check, FileDiff, LoaderCircle } from 'lucide-react'
 import type { Review } from '../types/terminal'
 
 interface Props {
@@ -42,39 +42,45 @@ export default function DiffViewer({ review, onReview, disabled, readOnly }: Pro
   const unavailable = !simulation && (!review.projectId || readOnly)
   const pending = status === 'pending' || status === 'saving'
   return (
-    <section className="diff-panel" aria-label={`Revisar alteração em ${path}`}>
-      <div className="panel-heading flex-wrap gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <FileDiff size={16} /><span className="break-all text-[13px] font-semibold text-ink">{path}</span>
-          <span>{simulation ? 'Virtual' : original === null ? 'Novo' : 'Modificado'}</span>
+    <section className="diff-panel" aria-label={`Sugestão de alteração em ${path}`}>
+      <div className="diff-heading">
+        <FileDiff className="text-muted" size={17} />
+        <h2 className="min-w-0 flex-1 font-medium">Sugestão de alteração em <code>{path}</code></h2>
+        <div className="flex gap-2.5 text-xs font-semibold tabular-nums">
+          <span className="text-emerald-300">+{added}</span><span className="text-rose-300">−{removed}</span>
         </div>
-        <div className="flex gap-3 font-semibold"><span className="text-mint">+{added}</span><span className="text-[#ff867e]">-{removed}</span></div>
       </div>
-      {explanation && <p className="px-4 py-3 text-[13px] leading-relaxed text-[#b9c5d1]">{explanation}</p>}
-      <div className="diff-scroll" tabIndex={0}>
+      {explanation && <p className="px-4 pb-3.5 text-sm leading-relaxed text-zinc-300">{explanation}</p>}
+      <div className="diff-scroll" tabIndex={0} aria-label="Comparação de código" role="region">
         <div className="min-w-max">
-          {rows.map((row, i) => <div key={i} className={`diff-chunk diff-${row.kind}`}>
-            <span className="line-number">{row.oldNumbers}</span>
-            <span className="line-number">{row.newNumbers}</span>
-            <span className="select-none text-center font-bold">{row.signs}</span>
-            <code>{row.value}</code>
-          </div>)}
-          {!rows.length && <p className="p-4 text-muted">Arquivo vazio</p>}
+          {rows.map((row, i) => (
+            <div key={i} className={`diff-chunk diff-${row.kind}`}>
+              <span className="line-number" aria-hidden="true">{row.oldNumbers}</span>
+              <span className="line-number" aria-hidden="true">{row.newNumbers}</span>
+              <span className="select-none text-center font-semibold">{row.signs}</span>
+              <code>{row.value}</code>
+            </div>
+          ))}
+          {!rows.length && <p className="p-4 text-sm text-muted">Arquivo vazio</p>}
         </div>
       </div>
-      {pending && unavailable && <p className="px-4 pt-3 text-xs text-[#e3b341]">Abra uma pasta com permissão de gravação e solicite outra proposta para aplicar no disco.</p>}
-      {review.error && <p role="alert" className="px-4 pt-3 text-xs text-[#ff867e]">{review.error}</p>}
-      <div className="flex flex-wrap items-center gap-2.5 p-4 text-[13px]">
-        {pending ? <>
-          <button type="button" className="primary-button" disabled={disabled || unavailable || status === 'saving'} onClick={() => onReview(true)}>
-            {status === 'saving' ? <LoaderCircle className="animate-spin" size={16} /> : <Check size={16} />}
-            {status === 'saving' ? 'Gravando…' : simulation ? 'Aprovar simulação' : 'Aprovar e Gravar no Disco'}
-          </button>
-          <button type="button" className="secondary-button reject-button" disabled={disabled || status === 'saving'} onClick={() => onReview(false)}>
-            <X size={16} />Rejeitar
-          </button>
-        </> : status === 'applied' ? <span className="flex items-center gap-2 text-mint"><Check size={16} />{simulation ? 'Simulação aprovada. Nenhum arquivo gravado.' : 'Alteração gravada no disco.'}</span>
-          : <span className="text-muted">{status === 'expired' ? 'A pasta mudou. Proposta expirada.' : 'Proposta rejeitada. Nenhum arquivo gravado.'}</span>}
+      {pending && unavailable && <p className="px-4 pt-3 text-[13px] text-amber-200">Abra a pasta com permissão de escrita e solicite uma nova sugestão para salvar no disco.</p>}
+      {review.error && <p role="alert" className="px-4 pt-3 text-[13px] text-rose-300">{review.error}</p>}
+      <div className="diff-footer">
+        {pending ? (
+          <>
+            <button type="button" className="primary-button" disabled={disabled || unavailable || status === 'saving'} onClick={() => onReview(true)}>
+              {status === 'saving' ? <LoaderCircle className="animate-spin" size={16} /> : <Check size={16} />}
+              {status === 'saving' ? 'Aplicando…' : 'Aplicar alteração'}
+            </button>
+            <button type="button" className="secondary-button" disabled={disabled || status === 'saving'} onClick={() => onReview(false)}>Ignorar</button>
+            {simulation && <span className="text-xs text-muted">Simulação · Sem gravação no disco</span>}
+          </>
+        ) : status === 'applied' ? (
+          <span className="flex items-center gap-2 text-emerald-300">
+            <Check size={16} />{simulation ? 'Alteração aplicada apenas na simulação.' : 'Alteração salva no arquivo.'}
+          </span>
+        ) : <span className="text-muted">{status === 'expired' ? 'A pasta mudou. Sugestão expirada.' : 'Sugestão ignorada.'}</span>}
       </div>
     </section>
   )

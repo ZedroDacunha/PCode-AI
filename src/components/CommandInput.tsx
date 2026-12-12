@@ -1,16 +1,13 @@
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
-import { ArrowDown, ArrowUp, CornerDownLeft, FileCode2, Folder, LoaderCircle, Square, Trash2 } from 'lucide-react'
+import { ArrowUp, AtSign, CircleHelp, CornerDownLeft, FileText, FolderOpen, Search, Square, X } from 'lucide-react'
 import type { Workspace } from '../types/terminal'
-import { commands, completionAt, fileReference } from '../utils/commandParser'
-
-export function PromptPrefix() {
-  return <span className="prompt-prefix"><span>voxelcraft@local</span><span className="text-ink">:</span><span className="text-cyan">~</span><span className="text-ink">$</span></span>
-}
+import { commands, completionAt, fileReference, insertFileReference } from '../utils/commandParser'
 
 export interface InputHandle {
   attach: (path: string) => void
-  remember: (command: string) => void
+  suggest: (text: string, chooseFile: boolean) => void
+  reset: () => void
   focus: () => void
 }
 
@@ -20,12 +17,23 @@ interface Props {
   disabled: boolean
   onCommand: (text: string) => void
   onCancel: () => void
-  onFolder: () => void
+}
+
+const shortcuts = [
+  { command: '/open', label: 'Abrir uma pasta' },
+  { command: '/clear', label: 'Começar um novo chat' },
+  { command: '/demo', label: 'Testar uma revisão de código' },
+]
+
+function fitHeight(area: HTMLTextAreaElement) {
+  area.style.height = '0px'
+  area.style.height = `${area.scrollHeight}px`
 }
 
 const CommandInput = forwardRef<InputHandle, Props>(function CommandInput(
-  { workspace, streaming, disabled, onCommand, onCancel, onFolder }, ref,
+  { workspace, streaming, disabled, onCommand, onCancel }, ref,
 ) {
+  const composer = useRef<HTMLFormElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const history = useRef<string[]>([])
@@ -33,45 +41,59 @@ const CommandInput = forwardRef<InputHandle, Props>(function CommandInput(
   const draft = useRef('')
   const [value, setValue] = useState('')
   const [caret, setCaret] = useState(0)
-  const [focused, setFocused] = useState(false)
-  const [dismissed, setDismissed] = useState(false)
   const [selected, setSelected] = useState(0)
+  const [dismissed, setDismissed] = useState(false)
+  const [panel, setPanel] = useState<'help' | 'files' | null>(null)
+  const [search, setSearch] = useState('')
 
-  const menu = !disabled && focused && !dismissed ? completionAt(value, caret) : null
-  const choices = menu?.kind === 'command'
-    ? commands.filter(item => item.name.startsWith(menu.query))
-    : menu?.kind === 'file'
-      ? (workspace?.paths ?? []).filter(path => path.toLowerCase().includes(menu.query))
-          .slice(0, 100).map(name => ({ name, description: '' }))
-      : []
+  const completion = !disabled && !panel && !dismissed ? completionAt(value, caret) : null
+  const fileMenu = panel === 'files' || completion?.kind === 'file'
+  const query = panel === 'files' ? search.trim().toLowerCase() : completion?.query ?? ''
+  const choices = fileMenu
+    ? (workspace?.paths ?? []).filter(path => path.toLowerCase().includes(query)).map(name => ({ name, description: '' }))
+    : completion ? commands.filter(item => item.name.startsWith(query)) : []
   const current = choices[selected] ?? choices[0]
+  const listOpen = fileMenu || (completion?.kind === 'command' && Boolean(current))
 
-  function update(text: string, position = text.length, hideMenu = false) {
-    setValue(text)
+  function closePanel() {
+    setPanel(null)
+    setDismissed(true)
+    setSearch('')
     setSelected(0)
-    setDismissed(hideMenu)
+  }
+
+  function update(text: string, position = text.length, chooseFile = false) {
+    closePanel()
+    setValue(text)
     setCaret(position)
+    if (chooseFile) setPanel('files')
     requestAnimationFrame(() => {
-      input.current?.focus({ preventScroll: true })
-      input.current?.setSelectionRange(position, position)
+      const area = input.current
+      if (!area) return
+      area.setSelectionRange(position, position)
+      if (!chooseFile) area.focus({ preventScroll: true })
     })
   }
 
-  function insert(text: string, start = input.current?.selectionStart ?? value.length) {
-    const before = value.slice(0, start)
-    const after = value.slice(input.current?.selectionEnd ?? caret)
-    const next = `${before}${before && !/\s$/.test(before) ? ' ' : ''}${text}`
-    update(next + after, next.length)
+  function attach(path: string) {
+    const start = input.current?.selectionStart ?? caret
+    const next = insertFileReference(value, path, start, input.current?.selectionEnd)
+    update(next.text, next.caret)
     historyIndex.current = -1
   }
 
   useImperativeHandle(ref, () => ({
-    attach(path) {
-      insert(fileReference(path) + ' ', menu?.kind === 'file' ? menu.start : undefined)
-    },
-    remember(command) {
-      if (history.current.at(-1) !== command) history.current = [...history.current.slice(-99), command]
+    attach,
+    suggest(text, chooseFile) {
       historyIndex.current = -1
+      const suggestion = chooseFile ? `${text}: ` : text
+      update(suggestion, suggestion.length, chooseFile)
+    },
+    reset() {
+      history.current = []
+      historyIndex.current = -1
+      draft.current = ''
+      update('')
     },
     focus() {
       if (window.matchMedia('(pointer: fine)').matches) input.current?.focus({ preventScroll: true })
@@ -82,62 +104,83 @@ const CommandInput = forwardRef<InputHandle, Props>(function CommandInput(
     if (window.matchMedia('(pointer: fine)').matches) input.current?.focus()
   }, [])
 
+  useEffect(() => {
+    if (!panel && !listOpen) return
+    function outside(event: Event) {
+      if (!composer.current?.contains(event.target as Node)) closePanel()
+    }
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('focusin', outside)
+    return () => {
+      document.removeEventListener('pointerdown', outside)
+      document.removeEventListener('focusin', outside)
+    }
+  }, [panel, listOpen])
+
   useLayoutEffect(() => {
     const area = input.current!
-    area.style.height = '0px'
-    area.style.height = `${area.scrollHeight}px`
-  }, [value])
+    let width = area.offsetWidth
+    const observer = new ResizeObserver(() => {
+      if (width === area.offsetWidth) return
+      width = area.offsetWidth
+      fitHeight(area)
+    })
+    observer.observe(area)
+    return () => observer.disconnect()
+  }, [])
+
+  useLayoutEffect(() => fitHeight(input.current!), [value])
 
   useEffect(() => {
     list.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' })
-  }, [selected, menu?.query])
+  }, [selected, query])
 
   function submit(text: string) {
-    if (disabled || !text.trim()) return
+    const message = text.trim()
+    if (disabled || !message) return
+    if (history.current.at(-1) !== message) history.current = [...history.current.slice(-99), message]
+    historyIndex.current = -1
+    closePanel()
     setValue('')
     setCaret(0)
-    setDismissed(true)
-    historyIndex.current = -1
-    onCommand(text.trim())
+    onCommand(message)
   }
 
   function choose(name: string, completeOnly = false) {
-    if (menu?.kind === 'file') insert(fileReference(name) + ' ', menu.start)
+    if (fileMenu) attach(name)
     else if (completeOnly) update(name + ' ')
     else submit(name)
   }
 
   function navigateHistory(direction: number) {
     const past = history.current
-    if (!past.length) return
     const index = historyIndex.current
-    if (index === -1 && direction < 0) return
+    if (!past.length || (index === -1 && direction < 0)) return
     if (index === -1) draft.current = value
     const next = Math.max(-1, Math.min(past.length - 1, index + direction))
     historyIndex.current = next
-    const text = next === -1 ? draft.current : past[past.length - 1 - next]
-    update(text, text.length, true)
+    update(next === -1 ? draft.current : past[past.length - 1 - next])
   }
 
-  function onKey(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.nativeEvent.isComposing || disabled) return
-    const { key, shiftKey } = event
+  function onKey(event: KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>) {
+    if (event.nativeEvent.isComposing || event.shiftKey) return
+    const { key } = event
     const direction = key === 'ArrowUp' ? 1 : key === 'ArrowDown' ? -1 : 0
-    if (menu && key === 'Escape') {
-      event.preventDefault()
-      setDismissed(true)
-    } else if (current && direction && !shiftKey) {
+    if (current && direction) {
       event.preventDefault()
       setSelected((selected - direction + choices.length) % choices.length)
-    } else if (current && key === 'Tab' && !shiftKey) {
+    } else if (current && key === 'Tab') {
       event.preventDefault()
       choose(current.name, true)
-    } else if (key === 'Enter' && !shiftKey) {
+    } else if (key === 'Enter') {
       event.preventDefault()
-      if (menu && current && current.name.toLowerCase() !== menu.query) choose(current.name)
-      else submit(value)
-    } else if (direction && !shiftKey) {
-      const cursor = event.currentTarget.selectionStart
+      const complete = completion?.kind === 'file'
+        ? current && value.slice(completion.start, caret) === fileReference(current.name)
+        : current?.name === query
+      if (current && (panel === 'files' || !complete)) choose(current.name)
+      else if (panel !== 'files') submit(value)
+    } else if (direction && !panel && !completion) {
+      const cursor = event.currentTarget.selectionStart ?? 0
       const lines = direction === 1 ? value.slice(0, cursor) : value.slice(cursor)
       if (!lines.includes('\n') || historyIndex.current !== -1) {
         event.preventDefault()
@@ -147,79 +190,112 @@ const CommandInput = forwardRef<InputHandle, Props>(function CommandInput(
   }
 
   return (
-    <div className="command-area frame">
-      <div className="command-toolbar">
-        <button type="button" className="truncate" onClick={onFolder} disabled={disabled} title={workspace ? 'Mostrar explorador de arquivos' : 'Abrir uma pasta local'}>
-          <Folder size={16} /><span className="truncate">{workspace ? `${workspace.name}${workspace.readOnly ? ' (somente leitura)' : ''}` : 'Nenhuma pasta aberta'}</span>
-        </button>
-        <button type="button" className="shrink-0" disabled={disabled} onClick={() => onCommand('/clear')} aria-label="Limpar terminal" title="Limpar terminal">
-          <Trash2 size={15} /><span>Limpar terminal</span>
-        </button>
-      </div>
-      <div className="relative">
-        {menu && <div className="completion-menu" onMouseDown={event => event.preventDefault()}>
-          <div className="completion-title">
-            <span>{menu.kind === 'command' ? 'Comandos' : 'Arquivos do projeto'}</span>
-            <span className="text-muted"><kbd>Tab</kbd> Completar</span>
+    <form
+      ref={composer} className="composer rounded-2xl border border-line bg-surface" aria-label="Escrever mensagem"
+      onClick={event => {
+        if (!(event.target as Element).closest('button, textarea, .popover')) input.current?.focus()
+      }}
+      onSubmit={event => { event.preventDefault(); submit(value) }}
+      onKeyDown={event => {
+        if (event.key === 'Escape' && (panel || listOpen)) {
+          event.preventDefault()
+          closePanel()
+          input.current?.focus()
+        }
+      }}
+    >
+      {panel === 'help' && (
+        <div id="shortcuts" className="shortcuts popover" role="dialog" aria-label="Atalhos do chat">
+          <div className="mb-1 flex items-center justify-between pl-2">
+            <h2 className="font-semibold">Atalhos</h2>
+            <button type="button" className="icon-button" autoFocus aria-label="Fechar atalhos" onClick={() => { closePanel(); input.current?.focus() }}><X size={16} /></button>
           </div>
-          <div ref={list} id="completions" role="listbox" aria-label="Sugestões" className="max-h-[min(35dvh,288px)] overflow-auto p-1.5">
-            {choices.map((choice, i) => <button type="button" key={choice.name} id={`choice-${i}`} role="option"
-              aria-selected={choice === current} className="completion-option" onMouseEnter={() => setSelected(i)} onClick={() => choose(choice.name)}>
-              {menu.kind === 'command'
-                ? <><code>{choice.name}</code><span className="truncate text-muted">{choice.description}</span></>
-                : <><FileCode2 size={16} className="text-cyan" /><span className="truncate">{choice.name}</span></>}
-              {choice === current && <CornerDownLeft className="ml-auto text-mint" size={15} />}
-            </button>)}
-            {!choices.length && <div className="px-3 py-2 text-[13px] text-muted">
-              {menu.kind === 'file' && !workspace
-                ? <>Nenhuma pasta aberta. <button className="text-cyan hover:underline" onClick={() => onCommand('/open')}>Abrir pasta</button></>
-                : 'Nenhum resultado.'}
-            </div>}
-          </div>
-        </div>}
-        <form className="command-line" onClick={e => { if (e.target === e.currentTarget) input.current?.focus() }} onSubmit={e => { e.preventDefault(); submit(value) }}>
-          <label htmlFor="terminal-input"><PromptPrefix /></label>
-          <textarea id="terminal-input" aria-label="Mensagem ou comando" ref={input} value={value} rows={1}
-            placeholder={streaming ? 'Gerando resposta…' : 'Digite uma mensagem ou comando…'}
-            readOnly={disabled} autoCorrect="off" autoCapitalize="off" spellCheck={false} autoComplete="off"
-            aria-autocomplete="list" aria-controls={menu ? 'completions' : undefined} aria-activedescendant={current ? `choice-${selected}` : undefined}
-            onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
-            onSelect={e => {
-              const position = e.currentTarget.selectionStart
-              if (caret !== position) {
-                setCaret(position)
-                setSelected(0)
-              }
-            }}
-            onChange={e => {
-              setValue(e.target.value)
-              setCaret(e.target.selectionStart)
-              setSelected(0)
-              setDismissed(false)
-              historyIndex.current = -1
-            }}
-            onKeyDown={onKey} />
-          {streaming ? <button className="send-button stop-button" key="stop" type="button" title="Interromper (Esc)" aria-label="Interromper" onClick={onCancel}>
-            <Square size={15} fill="currentColor" />
-          </button> : <button className="send-button" key="send" type="submit" title="Enviar (Enter)" aria-label="Enviar" disabled={disabled || !value.trim()}>
-            {disabled ? <LoaderCircle size={19} className="animate-spin" /> : <ArrowUp size={21} strokeWidth={2.5} />}
-          </button>}
-        </form>
-      </div>
-      <div className="keyboard-hints">
-        <div>
-          <button onClick={() => update(value.startsWith('/') ? value : '/' + value, 1)} disabled={disabled}><kbd>/</kbd>Comandos</button>
-          <button onClick={() => insert('@')} disabled={disabled}><kbd>@</kbd>Arquivos</button>
+          {shortcuts.map(({ command, label }) => (
+            <button type="button" key={command} className="shortcut" onClick={() => { closePanel(); onCommand(command) }}>
+              <span>{label}</span><kbd>{command}</kbd>
+            </button>
+          ))}
+          <p className="mt-2 border-t border-line px-2 pb-1 pt-3 text-xs text-muted">Enter envia · Shift + Enter quebra a linha</p>
         </div>
-        <div>
-          {streaming ? <button onClick={onCancel}><kbd>Esc</kbd>Interromper</button> : <>
-            <span className="history-hint"><kbd><ArrowUp size={12} /><ArrowDown size={12} /></kbd>Histórico</span>
-            <span className="newline-hint"><kbd>Shift + Enter</kbd>Nova linha</span>
-            <span><kbd>Enter</kbd>Enviar</span>
-          </>}
+      )}
+      {listOpen && (
+        <div className="completion-menu popover">
+          {panel === 'files' && workspace ? (
+            <label className="file-search m-2">
+              <Search size={16} />
+              <input type="text" autoFocus aria-label="Buscar arquivo para anexar" placeholder="Buscar arquivo" value={search}
+                aria-controls={current ? 'completions' : undefined} aria-activedescendant={current ? `choice-${selected}` : undefined}
+                onChange={event => { setSearch(event.target.value); setSelected(0) }} onKeyDown={onKey} />
+            </label>
+          ) : <h2 className="px-3 pb-1 pt-2.5 text-[13px] font-medium text-muted">{fileMenu ? 'Anexar arquivo' : 'Comandos'}</h2>}
+          {current ? (
+            <div ref={list} id="completions" role="listbox" aria-label={fileMenu ? 'Arquivos da pasta' : 'Sugestões de comandos'} className="completion-list">
+              {choices.map((choice, i) => (
+                <button type="button" key={choice.name} id={`choice-${i}`} role="option" tabIndex={-1} className="completion-option"
+                  aria-selected={choice === current} onMouseEnter={() => setSelected(i)} onMouseDown={e => e.preventDefault()} onClick={() => choose(choice.name)}>
+                  {fileMenu ? <><FileText size={16} /><span className="truncate font-mono text-[13px]">{choice.name}</span></>
+                    : <><span className="w-14 shrink-0 text-blue-300">{choice.name}</span><span className="truncate text-zinc-300">{choice.description}</span></>}
+                  {choice === current && <CornerDownLeft className="ml-auto text-muted" size={14} />}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="p-3 text-sm text-zinc-300">
+              {!workspace ? <>
+                <p className="mb-4">Abra uma pasta para escolher um arquivo.</p>
+                <button type="button" className="secondary-button" autoFocus={panel === 'files'} onClick={() => { closePanel(); onCommand('/open') }}>
+                  <FolderOpen size={16} />Abrir Pasta
+                </button>
+              </> : 'Nenhum arquivo encontrado.'}
+            </div>
+          )}
         </div>
+      )}
+      <textarea
+        id="message-input" aria-label="Mensagem" ref={input} value={value} rows={1}
+        placeholder="Digite sua mensagem ou use @ para citar um arquivo..." readOnly={disabled && !streaming}
+        autoCorrect="off" autoCapitalize="sentences" spellCheck={false} autoComplete="off"
+        aria-autocomplete="list" aria-controls={completion && current ? 'completions' : undefined}
+        aria-activedescendant={completion && current ? `choice-${selected}` : undefined}
+        onFocus={() => { if (panel) closePanel() }}
+        onSelect={event => {
+          const position = event.currentTarget.selectionStart
+          if (caret !== position) {
+            setCaret(position)
+            setSelected(0)
+          }
+        }}
+        onChange={event => {
+          setValue(event.target.value)
+          setCaret(event.target.selectionStart)
+          setSelected(0)
+          setDismissed(false)
+          setPanel(null)
+          historyIndex.current = -1
+        }}
+        onKeyDown={onKey}
+      />
+      <div className="composer-tools">
+        <button type="button" className="attach-button" disabled={disabled} aria-label="Anexar arquivo" aria-expanded={fileMenu}
+          onClick={() => { closePanel(); if (!fileMenu) setPanel('files') }}>
+          <AtSign size={16} />Anexar arquivo
+        </button>
+        <button type="button" className="icon-button help-button" aria-expanded={panel === 'help'} aria-label="Atalhos"
+          aria-haspopup="dialog" aria-controls={panel === 'help' ? 'shortcuts' : undefined} title="Atalhos" disabled={disabled}
+          onClick={() => { closePanel(); if (panel !== 'help') setPanel('help') }}>
+          <CircleHelp size={18} />
+        </button>
+        {streaming ? (
+          <button className="send-button stop-button" key="stop" type="button" title="Interromper (Esc)" aria-label="Interromper" onClick={onCancel}>
+            <Square size={14} fill="currentColor" />
+          </button>
+        ) : (
+          <button className="send-button" key="send" type="submit" title="Enviar" aria-label="Enviar" disabled={disabled || !value.trim()}>
+            <ArrowUp size={21} strokeWidth={2.25} />
+          </button>
+        )}
       </div>
-    </div>
+    </form>
   )
 })
 

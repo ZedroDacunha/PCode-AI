@@ -36,12 +36,12 @@ async function copyText(text: string) {
 
 const CodePanel: Components['pre'] = ({ children }) => {
   const code = useRef<HTMLPreElement>(null)
-  const [status, setStatus] = useState('Copiar código')
+  const [status, setStatus] = useState('Copiar')
   const css = isValidElement<{ className?: string }>(children) ? children.props.className : ''
   const lang = css?.match(/language-([\w+-]+)/)?.[1] ?? 'texto'
   useEffect(() => {
-    if (status === 'Copiar código') return
-    const timer = setTimeout(() => setStatus('Copiar código'), 1800)
+    if (status === 'Copiar') return
+    const timer = setTimeout(() => setStatus('Copiar'), 1800)
     return () => clearTimeout(timer)
   }, [status])
   async function copy() {
@@ -56,8 +56,8 @@ const CodePanel: Components['pre'] = ({ children }) => {
     <div className="code-panel">
       <div className="panel-heading">
         <span>{lang}</span>
-        <button className="flex items-center gap-2 hover:text-ink" onClick={copy}>
-          {status === 'Copiado!' ? <Check size={14} className="text-mint" /> : <Copy size={14} />}{status}
+        <button type="button" className="flex items-center gap-2 hover:text-ink" onClick={copy}>
+          {status === 'Copiado!' ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}{status}
         </button>
       </div>
       <pre ref={code}>{children}</pre>

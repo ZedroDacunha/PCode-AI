@@ -26,7 +26,7 @@ export function loadSetting(key: 'api' | 'model') {
     const value = localStorage.getItem(`voxelcraft.${key}`)
     if (value) return key === 'api' ? normalizeApiUrl(value) : validateModel(value)
   } catch {
-    // Uma preferência inválida ou o armazenamento bloqueado não impedem o uso do terminal.
+    // Uma preferência inválida ou o armazenamento bloqueado não impedem o uso do chat.
   }
   return key === 'api' ? DEFAULT_API : DEFAULT_MODEL
 }

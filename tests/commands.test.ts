@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { commands, completionAt, fileReference, parseCommand, referencedPaths } from '../src/utils/commandParser'
+import { commands, completionAt, fileReference, insertFileReference, parseCommand, referencedPaths } from '../src/utils/commandParser'
 import { normalizeApiUrl, validateModel } from '../src/utils/settings'
 
 test('distingue prompts, comandos locais e comandos desconhecidos', () => {
@@ -20,6 +20,17 @@ test('completa no cursor e inclui apenas anexos existentes, sem duplicar referê
   assert.deepEqual(completionAt('veja @src/a', 10), { kind: 'file', query: 'src/', start: 5 })
   assert.equal(completionAt('a@b', 3), null)
   assert.equal(completionAt('/api http://example.org', 23), null)
+})
+
+test('anexar substitui a menção ou a seleção, preservando o texto e a posição do cursor', () => {
+  const path = 'src/a.ts'
+  const first = insertFileReference('Veja @sr por favor', path, 8)
+  assert.deepEqual(first, { text: 'Veja @src/a.ts por favor', caret: 'Veja @src/a.ts '.length })
+  const next = insertFileReference(first.text, 'meu código.py', first.caret)
+  assert.equal(next.text, 'Veja @src/a.ts @"meu código.py" por favor')
+  assert.deepEqual(referencedPaths(next.text, [path, 'meu código.py']), [path, 'meu código.py'])
+  assert.equal(insertFileReference('Veja isto.', path, 5, 10).text, 'Veja @src/a.ts ')
+  assert.equal(insertFileReference('Explique:', path, 9).text, 'Explique: @src/a.ts ')
 })
 
 test('valida a configuração da API e o identificador do modelo', () => {
