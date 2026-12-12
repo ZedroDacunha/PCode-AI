@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, ChevronDown, Cpu, FolderOpen, PanelLeft, Server, X } from 'lucide-react'
+import { ChevronDown, FolderOpen, LoaderCircle, PanelLeft, Plus, X } from 'lucide-react'
 import type { ApiStatus, HeaderMenu } from '../types/terminal'
 import { DEFAULT_API, DEFAULT_MODEL } from '../utils/settings'
 
@@ -12,37 +12,37 @@ interface HeaderProps {
   sidebarOpen: boolean
   toggleSidebar: () => void
   disabled: boolean
+  canReset: boolean
+  folderName?: string
+  openingFolder: boolean
+  onNewChat: () => void
   onCommand: (input: string) => void
 }
 
 function ConfigMenu({ apiUrl, model, menu, setMenu, onCommand }: HeaderProps) {
   const api = menu === 'api'
   const [value, setValue] = useState(api ? apiUrl : model)
-  const submit = (text: string) => {
-    if (text.trim()) onCommand(`/${menu} ${text.trim()}`)
-  }
   return (
-    <form className={`config-menu config-${menu}`} onSubmit={event => { event.preventDefault(); submit(value) }}>
-      <div className="mb-4 flex items-center justify-between">
-        <h2 className="flex items-center gap-2 font-semibold text-ink">
-          {api ? <Server size={17} /> : <Cpu size={17} />}
-          {api ? 'API Python' : 'Checkpoint do modelo'}
-        </h2>
-        <button type="button" className="icon-button" aria-label="Fechar configuração" onClick={() => setMenu(null)}><X size={16} /></button>
+    <form
+      onSubmit={event => {
+        event.preventDefault()
+        if (value.trim()) onCommand(`/${menu} ${value.trim()}`)
+      }}
+    >
+      <div className="mb-4 flex items-center gap-1.5">
+        <button type="button" aria-pressed={api} className="config-tab" onClick={() => setMenu('api')}>Conexão</button>
+        <button type="button" aria-pressed={!api} className="config-tab" onClick={() => setMenu('model')}>Modelo</button>
+        <button type="button" className="icon-button ml-auto" aria-label="Fechar configurações" onClick={() => setMenu(null)}><X size={16} /></button>
       </div>
-      {!api && <div className="mb-4 space-y-1">
-        {[...new Set([model, DEFAULT_MODEL])].map(name => (
-          <button type="button" className="option-row" key={name} onClick={() => name === model ? setMenu(null) : submit(name)}>
-            <span className="truncate">{name}</span>{name === model && <Check className="shrink-0 text-mint" size={15} />}
-          </button>
-        ))}
-      </div>}
-      <label htmlFor="config-value" className="mb-2 block text-xs text-muted">{api ? 'URL do servidor FastAPI' : 'Identificador do checkpoint'}</label>
+      <label htmlFor="config-value" className="mb-2 block text-sm font-medium">{api ? 'Endereço da API' : 'Nome do modelo'}</label>
       <input id="config-value" className="field" type={api ? 'url' : 'text'} autoFocus required spellCheck={false}
         value={value} onFocus={event => event.target.select()} onChange={event => setValue(event.target.value)} />
-      {api && <p className="mt-3 text-xs leading-relaxed text-muted">Use uma API de confiança. Ela recebe a árvore do projeto, anexos e resultados das ferramentas de leitura.</p>}
-      <div className="mt-4 flex items-center justify-between gap-3">
-        <button className="text-xs text-muted hover:text-ink" type="button" onClick={() => setValue(api ? DEFAULT_API : DEFAULT_MODEL)}>Restaurar padrão</button>
+      <p className="mt-2.5 text-xs leading-relaxed text-muted">
+        {api ? 'Use uma API de confiança. Ela recebe a estrutura da pasta, os anexos e os resultados das leituras.'
+          : 'Use o identificador de um modelo disponível no seu servidor.'}
+      </p>
+      <div className="mt-5 flex items-center justify-between gap-2">
+        <button className="text-[13px] text-zinc-300 hover:text-white" type="button" onClick={() => setValue(api ? DEFAULT_API : DEFAULT_MODEL)}>Restaurar padrão</button>
         <button className="primary-button" type="submit" disabled={!value.trim()}>{api ? 'Salvar e testar' : 'Usar modelo'}</button>
       </div>
     </form>
@@ -50,60 +50,73 @@ function ConfigMenu({ apiUrl, model, menu, setMenu, onCommand }: HeaderProps) {
 }
 
 export default function Header(props: HeaderProps) {
-  const { apiUrl, model, status, disabled, onCommand, sidebarOpen, toggleSidebar, menu, setMenu } = props
-  const header = useRef<HTMLElement>(null)
-  const host = new URL(apiUrl).host
-  const statusLabel = status === 'online' ? `Conectada: ${host}` : status === 'checking' ? 'Testando API' : 'Offline (Modo Simulação)'
+  const { model, status, disabled, canReset, onNewChat, folderName, openingFolder, onCommand, sidebarOpen, toggleSidebar, menu, setMenu } = props
+  const settings = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const shortName = model.match(/\bv\d+(?:\.\d+)+/i)?.[0] ?? model
+  const statusLabel = status === 'online' ? 'Online' : status === 'checking' ? 'Conectando' : 'Offline'
+  const folderLabel = folderName ? `Trocar pasta: ${folderName}` : 'Abrir Pasta'
 
   useEffect(() => {
     if (!menu) return
-    function close(event: PointerEvent) {
-      if (!header.current?.contains(event.target as Node)) setMenu(null)
+    function close(event: Event) {
+      if (!settings.current?.contains(event.target as Node)) setMenu(null)
     }
     function escape(event: KeyboardEvent) {
-      if (event.key === 'Escape') setMenu(null)
+      if (event.key === 'Escape') {
+        setMenu(null)
+        trigger.current?.focus()
+      }
     }
     document.addEventListener('pointerdown', close)
+    document.addEventListener('focusin', close)
     document.addEventListener('keydown', escape)
     return () => {
       document.removeEventListener('pointerdown', close)
+      document.removeEventListener('focusin', close)
       document.removeEventListener('keydown', escape)
     }
   }, [menu, setMenu])
 
   return (
-    <header className="app-header" ref={header}>
-      <div className="brand" aria-label="Voxelcraft CLI">
-        <img src={`${import.meta.env.BASE_URL}voxel.svg`} alt="" width="32" height="34" />
-        <span>VOXELCRAFT</span><span className="cli-badge">CLI</span>
+    <header className="app-header grid h-14 shrink-0 items-center border-b border-surface bg-panel">
+      <div className="header-left flex items-center">
+        <button
+          type="button" className="icon-button sidebar-toggle" title={sidebarOpen ? 'Recolher arquivos' : 'Mostrar arquivos'}
+          aria-label="Alternar barra de arquivos" aria-expanded={sidebarOpen} aria-controls="explorer" onClick={toggleSidebar}
+        >
+          <PanelLeft size={19} />
+        </button>
+        <span className="header-divider" />
+        <button type="button" className="new-chat" disabled={!canReset} title="Novo Chat" aria-label="Novo Chat" onClick={onNewChat}>
+          <Plus size={17} strokeWidth={2.1} /><span>Novo Chat</span>
+        </button>
       </div>
-      <span className="header-rule first-rule" />
-      <div className="relative min-w-0">
-        <button type="button" className={`connection connection-${status}`} title={`${statusLabel} • Configurar API`}
-          aria-label={`${statusLabel}. Configurar API`} aria-expanded={menu === 'api'} disabled={disabled}
-          onClick={() => setMenu(menu === 'api' ? null : 'api')}>
+      <div className="header-center" ref={settings}>
+        <span className="brand">PCode AI</span>
+        <button
+          type="button" ref={trigger} className={`status-pill ${status}`} title={`${model} · ${statusLabel} — Configurar conexão e modelo`}
+          aria-expanded={Boolean(menu)} aria-haspopup="dialog" aria-controls={menu ? 'config-menu' : undefined}
+          disabled={disabled} onClick={() => setMenu(menu ? null : 'api')}
+        >
           <span className="status-dot" />
-          <span className="truncate">{status === 'online' ? 'Conectada' : status === 'checking' ? 'Testando' : 'Offline'}<span className="connection-detail">{status === 'online' ? `: ${host}` : status === 'checking' ? ' API' : ' (Modo Simulação)'}</span></span>
+          {status === 'online' && <span className="model-name truncate">{shortName} </span>}
+          {statusLabel}<ChevronDown size={13} />
+          <span className="sr-only">. Configurar conexão e modelo</span>
         </button>
-        {menu === 'api' && <ConfigMenu {...props} />}
+        {menu && (
+          <div id="config-menu" role="dialog" aria-label="Configurações do PCode AI" className="config-menu popover">
+            <ConfigMenu key={menu} {...props} />
+          </div>
+        )}
       </div>
-      <div className="header-controls">
-        <div className="relative min-w-0">
-          <button type="button" className="header-button model-button" aria-expanded={menu === 'model'} disabled={disabled}
-            aria-label={`Selecionar modelo: ${model}`} title={`Selecionar modelo: ${model}`}
-            onClick={() => setMenu(menu === 'model' ? null : 'model')}>
-            <Cpu size={17} /><span className="truncate">{model}</span><ChevronDown size={15} />
-          </button>
-          {menu === 'model' && <ConfigMenu {...props} />}
-        </div>
-        <button type="button" className="header-button folder-button" title="Abrir pasta" aria-label="Abrir pasta" disabled={disabled} onClick={() => onCommand('/open')}>
-          <FolderOpen size={17} /><span>Abrir pasta</span>
-        </button>
-        <span className="header-rule" />
-        <button type="button" className={`icon-button sidebar-toggle ${sidebarOpen ? 'selected' : ''}`}
-          title="Alternar explorador de arquivos" aria-label="Alternar explorador de arquivos" aria-expanded={sidebarOpen}
-          aria-controls="explorer" onClick={toggleSidebar}><PanelLeft size={20} /></button>
-      </div>
+      <button
+        type="button" className="folder-button" disabled={disabled} aria-busy={openingFolder} aria-label={folderLabel} title={folderLabel}
+        onClick={() => onCommand('/open')}
+      >
+        {openingFolder ? <LoaderCircle size={17} className="animate-spin" /> : <FolderOpen size={17} />}
+        <span className={folderName ? 'truncate font-mono' : ''}>{folderName || 'Abrir Pasta'}</span>
+      </button>
     </header>
   )
 }

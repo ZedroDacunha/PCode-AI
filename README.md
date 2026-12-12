@@ -1,6 +1,6 @@
-# Voxelcraft CLI
+# PCode AI
 
-Terminal de programação no navegador, feito com React 18, TypeScript, Vite e Tailwind CSS. O frontend é estático. A inferência do modelo fica em uma API FastAPI separada, não incluída neste projeto.
+Chat de programação em português, feito com React 18, TypeScript, Vite e Tailwind CSS. Abra uma pasta, converse sobre os arquivos e revise as alterações antes de salvá-las. O frontend é estático. A inferência do modelo fica em uma API FastAPI separada, não incluída neste projeto.
 
 ## Rodar localmente
 
@@ -11,9 +11,19 @@ npm install
 npm run dev
 ```
 
-Abra a URL indicada pelo Vite. Para começar sem servidor Python, execute `/demo`. O terminal lê um exemplo virtual em Python, mostra uma resposta em streaming e exibe uma revisão com linhas adicionadas e removidas. Aprovar essa demonstração **não grava arquivos**.
+Abra a URL indicada pelo Vite. Para experimentar sem servidor Python, clique no **?** ao lado de **Anexar arquivo** e escolha **Testar uma revisão de código**. A demonstração usa um arquivo virtual em Python e mostra uma resposta em streaming. Aprovar essa demonstração **não grava arquivos**.
 
-Para testar uma gravação real, execute `/open` e selecione uma pasta de teste em uma aba própria do Chrome ou Edge. Se a API estiver desligada, envie uma mensagem como `Analise @src/main.py`. O simulador usa a árvore local para propor um índice em Markdown. A escrita ocorre somente ao clicar em **Aprovar e Gravar no Disco**.
+## Usar o chat
+
+- Os três cartões iniciais preenchem o campo de mensagem. Você pode editar o pedido antes de enviar.
+- Clique em **Abrir Pasta** em uma aba própria do Chrome ou Edge. Para trocar de projeto, clique no nome da pasta no cabeçalho. O botão no canto superior esquerdo mostra ou recolhe o painel de arquivos.
+- Clique no arquivo para inserir sua referência na mensagem. O ícone de olho mostra o conteúdo sem anexá-lo. Você também pode pesquisar pelo botão **Anexar arquivo** ou digitando `@`.
+- Clique no indicador **Online** ou **Offline** para configurar a conexão com a API e escolher o modelo. Sem a API, as respostas são simulações locais, sinalizadas no chat.
+- Expanda uma leitura ou busca para ver o resultado da ação. Use **Copiar** para copiar um bloco de código.
+- Na revisão, compare as linhas removidas (vermelho) e adicionadas (verde). **Aplicar alteração** confirma a escrita. **Ignorar** descarta aquela proposta sem alterar o arquivo.
+- **Novo Chat** cancela a resposta em andamento e limpa a conversa, o rascunho e o histórico sem fechar a pasta.
+
+Para testar uma gravação real com a API desligada, abra uma pasta de teste com permissão de escrita e envie uma mensagem citando um arquivo, por exemplo `Analise @src/main.py`. O simulador propõe criar um índice em Markdown. Nenhum arquivo é criado antes da sua aprovação.
 
 ## Comandos e teclas
 
@@ -21,16 +31,15 @@ Para testar uma gravação real, execute `/open` e selecione uma pasta de teste 
 | --- | --- |
 | `/help` | Mostra comandos e atalhos. |
 | `/open` | Abre uma pasta local com a File System Access API. |
-| `/files` | Imprime a árvore indexada. |
+| `/files` | Mostra a árvore de arquivos indexados. |
 | `/api http://localhost:8000` | Salva a URL e testa a conexão. Sem argumento, abre a configuração. |
-| `/model voxelcraft-v0.1-alpha` | Seleciona o checkpoint. Sem argumento, abre o seletor. |
+| `/model voxelcraft-v0.1-alpha` | Seleciona o modelo. Sem argumento, abre o seletor. |
 | `/demo` | Executa a demonstração virtual independentemente da API. |
-| `/clear` | Limpa a saída e o contexto da conversa sem fechar a pasta. |
+| `/clear` | Equivale a **Novo Chat**. |
 
 - `Enter` envia, `Shift + Enter` quebra linha e `Esc` fecha sugestões ou interrompe uma resposta.
 - `↑` e `↓` percorrem o histórico ou as sugestões. `Tab` completa o item selecionado.
 - `/` abre o menu de comandos. `@` busca arquivos por caminho. Para nomes com espaços, use `@"src/meu arquivo.py"`.
-- No explorador, selecione o nome para visualizar o arquivo ou o ícone `@` para anexá-lo à mensagem.
 
 ## Acesso aos arquivos e privacidade
 
@@ -46,7 +55,7 @@ O valor padrão de `apiUrl` é `http://localhost:8000`. O servidor de desenvolvi
 
 ### `GET /health`
 
-Responda com HTTP 200 e JSON, por exemplo `{"status":"ok"}`. O teste de conexão tem limite de 2,5 segundos. Sem conexão no início de um turno, o terminal indica o modo simulação. Cada nova mensagem permite tentar a API novamente.
+Responda com HTTP 200 e JSON, por exemplo `{"status":"ok"}`. O teste de conexão tem limite de 2,5 segundos. Sem conexão no início de um turno, o chat indica o modo de simulação. Cada nova mensagem permite tentar a API novamente.
 
 ### `POST /chat/stream`
 
@@ -140,11 +149,9 @@ PCode-AI/
 │       └── deploy.yml
 ├── .gitignore
 ├── public/
-│   ├── island.webp
-│   └── voxel.svg
+│   └── pcode.svg
 ├── src/
 │   ├── components/
-│   │   ├── AsciiBanner.tsx
 │   │   ├── CommandInput.tsx
 │   │   ├── DiffViewer.tsx
 │   │   ├── Header.tsx
@@ -169,7 +176,8 @@ PCode-AI/
 ├── tests/
 │   ├── aiClient.test.ts
 │   ├── commands.test.ts
-│   └── fileSystem.test.ts
+│   ├── fileSystem.test.ts
+│   └── review.test.ts
 ├── README.md
 ├── arquivo.MD
 ├── index.html
@@ -181,4 +189,4 @@ PCode-AI/
 └── vite.config.ts
 ```
 
-`arquivo.MD` preserva o planejamento original. O contrato implementado para o Voxelcraft está descrito neste README e tipado em `src/types/terminal.ts`.
+`arquivo.MD` preserva o planejamento original. O contrato implementado para o PCode AI está descrito neste README e tipado em `src/types/terminal.ts`.

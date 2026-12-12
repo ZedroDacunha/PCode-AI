@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="88" height="64" viewBox="0 0 88 64" fill="none">
+  <defs>
+    <linearGradient id="left" x1="29" y1="9" x2="16" y2="57" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#92ceff"/>
+      <stop offset=".5" stop-color="#478cff"/>
+      <stop offset="1" stop-color="#2861ed"/>
+    </linearGradient>
+    <linearGradient id="right" x1="59" y1="9" x2="74" y2="56" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#3476ff"/>
+      <stop offset=".55" stop-color="#639dff"/>
+      <stop offset="1" stop-color="#9ed6ff"/>
+    </linearGradient>
+    <linearGradient id="star" x1="38" y1="12" x2="51" y2="52" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#cdeaff"/>
+      <stop offset=".48" stop-color="#8ac6ff"/>
+      <stop offset="1" stop-color="#438aff"/>
+    </linearGradient>
+  </defs>
+  <g stroke-width="9.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M26 10 6 32l20 22" stroke="url(#left)"/>
+    <path d="m62 10 20 22-20 22" stroke="url(#right)"/>
+  </g>
+  <path d="M42.5 13.6c.5-1.6 2.5-1.6 3 0C48.2 25 50.6 27.3 60.8 30.4c1.6.5 1.6 2.7 0 3.2C50.6 36.7 48.2 39 45.5 50.4c-.5 1.6-2.5 1.6-3 0C39.8 39 37.4 36.7 27.2 33.6c-1.6-.5-1.6-2.7 0-3.2C37.4 27.3 39.8 25 42.5 13.6Z" fill="url(#star)"/>
+</svg>

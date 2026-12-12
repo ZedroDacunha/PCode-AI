@@ -33,13 +33,13 @@ export async function runDemo(callbacks: StreamCallbacks) {
 
 export async function simulateOffline(payload: ChatPayload, callbacks: StreamCallbacks) {
   callbacks.onConnection(false)
-  callbacks.onNotice('API Python offline. Respondendo em modo simulação local.')
+  callbacks.onNotice('API Python offline. Esta resposta é uma simulação local.')
   if (payload.workspace_tree === null) {
     const wantsCode = /\b(código|python|função|exemplo|script|teste)\b/i.test(payload.prompt)
     const example = wantsCode
       ? 'Aqui está um exemplo de função Python com um teste simples:\n\n```python\ndef dobro(n: int) -> int:\n    return n * 2\n\nassert dobro(21) == 42\n```\n\n'
       : 'Posso explorar seus arquivos e montar uma proposta de documentação mesmo sem o modelo conectado.\n\n'
-    await typeText(example + 'Use `/open` para abrir um projeto ou `/demo` para revisar uma edição de exemplo. Para conectar a IA, use `/api`.', callbacks)
+    await typeText(example + 'Para trabalhar com seu projeto, clique em **Abrir Pasta** e anexe um arquivo. Para conectar o modelo, clique em **Offline** no topo do chat.', callbacks)
   } else {
     await callbacks.onToolCall({ name: 'list_files', arguments: {} })
     const paths = filePaths(payload.workspace_tree)

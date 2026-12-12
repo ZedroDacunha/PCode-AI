@@ -3,9 +3,9 @@ export const commands = [
   { name: '/open', usage: '/open', description: 'Abrir uma pasta local' },
   { name: '/files', usage: '/files', description: 'Exibir a árvore de arquivos' },
   { name: '/api', usage: '/api <url>', description: 'Configurar e testar a API Python' },
-  { name: '/model', usage: '/model <nome>', description: 'Selecionar o checkpoint do modelo' },
+  { name: '/model', usage: '/model <nome>', description: 'Escolher o modelo' },
   { name: '/demo', usage: '/demo', description: 'Executar uma demonstração local' },
-  { name: '/clear', usage: '/clear', description: 'Limpar o terminal e o contexto da conversa' },
+  { name: '/clear', usage: '/clear', description: 'Começar um novo chat' },
 ] as const
 
 export type Command = typeof commands[number]['name']
@@ -34,6 +34,16 @@ export function completionAt(value: string, caret: number) {
 
 export function fileReference(path: string) {
   return /\s/.test(path) ? `@"${path}"` : `@${path}`
+}
+
+export function insertFileReference(text: string, path: string, start: number, end = start) {
+  const mention = completionAt(text, start)
+  const before = text.slice(0, mention?.kind === 'file' ? mention.start : start)
+  const after = text.slice(end)
+  const space = before && !/\s$/.test(before) ? ' ' : ''
+  const prefix = before + space + fileReference(path)
+  const suffix = /^\s/.test(after) ? after : ` ${after}`
+  return { text: prefix + suffix, caret: prefix.length + 1 }
 }
 
 export function referencedPaths(prompt: string, paths: string[]) {

@@ -1,79 +1,82 @@
-import { useState } from 'react'
-import { AtSign, ChevronRight, FileCode2, FileText, Folder, FolderOpen, FolderTree, Search, X } from 'lucide-react'
-import type { FileNode, Workspace } from '../types/terminal'
+import { memo, useState } from 'react'
+import { Eye, FileCode2, FileText, FolderOpen, Search, X } from 'lucide-react'
+import type { Workspace } from '../types/terminal'
 import { quantity } from '../utils/format'
 
-interface Actions {
-  onView: (path: string) => void
-  onAttach: (path: string) => void
-  disabled: boolean
-}
-
-interface SidebarProps extends Actions {
+interface Props {
   workspace: Workspace | null
+  open: boolean
+  disabled: boolean
   onClose: () => void
   onOpen: () => void
+  onView: (path: string) => void
+  onAttach: (path: string) => void
 }
 
-function TreeRow({ node, depth, actions }: { node: FileNode; depth: number; actions: Actions }) {
-  const [expanded, setExpanded] = useState(depth === 0)
-  const style = { paddingLeft: `${depth * 15 + 10}px` }
-  if (node.kind === 'directory') {
-    return (
-      <li>
-        <button className="tree-row w-full" style={style} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-          <ChevronRight className={`text-muted ${expanded ? 'rotate-90' : ''}`} size={14} />
-          {expanded ? <FolderOpen size={16} className="text-cyan" /> : <Folder size={16} className="text-cyan" />}
-          <span className="truncate">{node.name}</span>
-        </button>
-        {expanded && <ul>{node.children.map(child => <TreeRow key={child.path} actions={actions} node={child} depth={depth + 1} />)}</ul>}
-      </li>
-    )
-  }
-  return (
-    <li className="tree-row" style={style}>
-      <button className="flex min-w-0 flex-1 items-center gap-2 py-2 pl-5 text-left" title={`Ver ${node.path}`} disabled={actions.disabled} onClick={() => actions.onView(node.path)}>
-        {/\.(txt|md|rst)$/i.test(node.name) ? <FileText size={15} /> : <FileCode2 size={15} />}
-        <span className="truncate">{node.name}</span>
-      </button>
-      <button className="icon-button attach-file" disabled={actions.disabled} title={`Anexar @${node.path}`} aria-label={`Anexar @${node.path}`} onClick={() => actions.onAttach(node.path)}>
-        <AtSign size={15} />
-      </button>
-    </li>
-  )
-}
+type FilesProps = Pick<Props, 'disabled' | 'onView' | 'onAttach'> & { workspace: Workspace }
 
-export default function Sidebar({ workspace, onOpen, onClose, ...actions }: SidebarProps) {
+const Files = memo(function Files({ workspace, disabled, onView, onAttach }: FilesProps) {
   const [query, setQuery] = useState('')
-  const matches: FileNode[] = query && workspace
-    ? workspace.paths.filter(path => path.toLowerCase().includes(query.toLowerCase())).map(path => ({ kind: 'file', name: path, path }))
-    : workspace?.tree ?? []
+  const filter = query.trim().toLowerCase()
+  const paths = filter ? workspace.paths.filter(path => path.toLowerCase().includes(filter)) : workspace.paths
   return (
     <>
-      <button className="explorer-backdrop" onClick={onClose} aria-label="Fechar painel" />
-      <aside id="explorer" className="explorer" aria-label="Explorador de arquivos">
-        <div className="flex items-center justify-between px-5 py-4">
-          <span className="text-xs font-bold uppercase tracking-[0.12em] text-muted">Explorador</span>
-          <button className="icon-button" title="Fechar explorador" aria-label="Fechar explorador" onClick={onClose}><X size={17} /></button>
+      <label className="file-search mx-4">
+        <Search size={15} />
+        <input type="search" value={query} aria-label="Buscar arquivos" placeholder="Buscar arquivos" onChange={e => setQuery(e.target.value)} />
+      </label>
+      <div className="mx-5 mb-2 mt-5 flex items-center gap-2 text-sm font-medium text-zinc-300">
+        <FolderOpen size={16} /><span className="truncate font-mono text-[13px]" title={workspace.name}>{workspace.name}</span>
+      </div>
+      <ul className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+        {paths.length ? paths.map(path => {
+          const index = path.lastIndexOf('/')
+          const name = path.slice(index + 1)
+          const FileIcon = /\.(txt|md|rst)$/i.test(name) ? FileText : FileCode2
+          return (
+            <li key={path} className="file-row">
+              <button type="button" className="file-pick" disabled={disabled} onClick={() => onAttach(path)}
+                title={`Anexar @${path}`}>
+                <span className="sr-only">Anexar </span>
+                <FileIcon className="text-muted" size={16} />
+                <span className="min-w-0 text-left font-mono">
+                  <span className="block truncate text-[13px]">{name}</span>
+                  {index !== -1 && <span className="block truncate text-[11px] text-muted">{path.slice(0, index)}</span>}
+                </span>
+              </button>
+              <button type="button" className="icon-button file-preview" disabled={disabled} onClick={() => onView(path)}
+                title={`Visualizar ${path}`} aria-label={`Visualizar ${path}`}><Eye size={16} /></button>
+            </li>
+          )
+        }) : <li className="p-3 text-sm text-muted">Nenhum arquivo encontrado.</li>}
+      </ul>
+      <div className="border-t border-surface px-5 py-4 text-xs text-muted">
+        {quantity(workspace.paths.length, 'arquivo')}{workspace.readOnly && ' · Somente leitura'}
+      </div>
+    </>
+  )
+})
+
+export default function Sidebar({ workspace, open, disabled, onClose, onOpen, onView, onAttach }: Props) {
+  return (
+    <>
+      {open && <button type="button" className="explorer-backdrop" onClick={onClose} aria-label="Fechar painel" />}
+      <aside id="explorer" className={`sidebar ${open ? 'is-open' : ''}`} aria-hidden={!open} aria-label="Arquivos da pasta">
+        <div className="sidebar-inner">
+          <div className="flex items-center justify-between pb-4 pl-5 pr-3 pt-4">
+            <h2 className="text-[15px] font-semibold">Arquivos</h2>
+            <button type="button" className="icon-button" aria-label="Recolher arquivos" onClick={onClose}><X size={17} /></button>
+          </div>
+          {workspace ? (
+            <Files key={workspace.id} workspace={workspace} disabled={disabled} onView={onView} onAttach={onAttach} />
+          ) : (
+            <div className="flex flex-1 flex-col items-center justify-center gap-4 px-7 pb-16 text-center text-sm">
+              <FolderOpen size={29} strokeWidth={1.6} className="text-muted" />
+              <p className="leading-relaxed text-zinc-400">Abra uma pasta para citar arquivos na conversa.</p>
+              <button type="button" className="secondary-button" onClick={onOpen} disabled={disabled}>Abrir Pasta</button>
+            </div>
+          )}
         </div>
-        {workspace ? <>
-          <div className="mx-4 flex items-center gap-2 rounded-md border border-line bg-canvas px-3 focus-within:border-terminal">
-            <Search size={15} className="text-muted" />
-            <input className="w-full bg-transparent py-2 text-xs outline-none" aria-label="Filtrar arquivos" placeholder="Filtrar arquivos" value={query} onChange={e => setQuery(e.target.value)} />
-          </div>
-          <div className="flex items-center gap-2 px-5 pb-2 pt-5 text-[13px] font-semibold">
-            <FolderTree size={16} className="text-mint" /><span className="truncate">{workspace.name}</span>
-          </div>
-          <ul className="min-h-0 flex-1 overflow-y-auto px-2 pb-5">
-            {matches.length ? matches.map(node => <TreeRow key={node.path} node={node} actions={actions} depth={0} />)
-              : <li className="p-3 text-xs leading-5 text-muted">Nenhum arquivo encontrado.</li>}
-          </ul>
-          <p className="border-t border-line p-4 text-xs text-muted">{quantity(workspace.paths.length, 'arquivo')}{workspace.readOnly && ' • Somente leitura'}</p>
-        </> : <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6 pb-12 text-center text-sm">
-          <FolderOpen size={32} className="text-muted" />
-          <p className="leading-relaxed text-muted">Abra uma pasta local para explorar e anexar arquivos.</p>
-          <button className="secondary-button" disabled={actions.disabled} onClick={onOpen}>Abrir pasta</button>
-        </div>}
       </aside>
     </>
   )

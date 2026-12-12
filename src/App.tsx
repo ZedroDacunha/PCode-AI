@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { CircleAlert, CircleCheck, X } from 'lucide-react'
 import CommandInput, { type InputHandle } from './components/CommandInput'
 import Header from './components/Header'
 import Sidebar from './components/Sidebar'
@@ -16,11 +17,13 @@ import { parseCommand, referencedPaths } from './utils/commandParser'
 import { countLines, quantity } from './utils/format'
 import { loadSetting, normalizeApiUrl, saveSetting, validateModel } from './utils/settings'
 
+type Feedback = Omit<Extract<Output, { kind: 'notice' }>, 'kind'>
+
 function errorText(error: unknown) {
   if (error instanceof DOMException) {
     switch (error.name) {
       case 'AbortError': return 'Operação cancelada.'
-      case 'SecurityError': return 'O navegador bloqueou o acesso direto. Abra o terminal em uma aba própria, via HTTPS ou localhost.'
+      case 'SecurityError': return 'O navegador bloqueou o acesso direto. Abra o PCode AI em uma aba própria, via HTTPS ou localhost.'
       case 'NotAllowedError': return 'O navegador não concedeu permissão para acessar a pasta.'
       case 'NotFoundError': return 'Arquivo ou pasta não encontrado.'
     }
@@ -54,8 +57,10 @@ export default function App() {
   const [workspace, setWorkspace] = useState<Workspace | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [entries, setEntries] = useState<Entry[]>([])
-  const [operation, setOperation] = useState<'stream' | 'local' | null>(null)
+  const [feedback, setFeedback] = useState<Feedback | null>(null)
+  const [operation, setOperation] = useState<'stream' | 'folder' | 'local' | null>(null)
   const busy = operation !== null
+  const canReset = !busy || operation === 'stream'
   const history = useRef<ChatMessage[]>([])
   const sequence = useRef(0)
   const input = useRef<InputHandle>(null)
@@ -63,15 +68,15 @@ export default function App() {
   const stream = useRef<AbortController | null>(null)
   const health = useRef<AbortController | null>(null)
 
-  function append(output: Output) {
+  const append = useCallback((output: Output) => {
     const id = ++sequence.current
     setEntries(previous => [...previous, { ...output, id }])
     return id
-  }
+  }, [])
 
-  function notice(text: string, tone: Extract<Output, { kind: 'notice' }>['tone'] = 'info') {
+  const notice = useCallback((text: string, tone: Feedback['tone'] = 'info') => {
     append({ kind: 'notice', text, tone })
-  }
+  }, [append])
 
   async function verify(url: string) {
     health.current?.abort()
@@ -86,45 +91,73 @@ export default function App() {
   useEffect(() => {
     const timer = setTimeout(() => verify(apiUrl), 0)
     importer.current?.setAttribute('webkitdirectory', '')
-    function onEscape(event: KeyboardEvent) {
-      if (event.key !== 'Escape' || event.defaultPrevented) return
-      if (stream.current) stream.current.abort()
-      else if (window.matchMedia('(max-width: 800px)').matches) setSidebarOpen(false)
-    }
-    document.addEventListener('keydown', onEscape)
     return () => {
       clearTimeout(timer)
       health.current?.abort()
       stream.current?.abort()
-      document.removeEventListener('keydown', onEscape)
     }
   }, [])
 
-  function closeMobileExplorer() {
+  useEffect(() => {
+    if (!feedback || feedback.canImport) return
+    const timer = setTimeout(() => setFeedback(null), 5500)
+    return () => clearTimeout(timer)
+  }, [feedback])
+
+  useEffect(() => {
+    function onEscape(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || event.defaultPrevented || menu) return
+      if (feedback) setFeedback(null)
+      else if (stream.current) stream.current.abort()
+      else setSidebarOpen(false)
+    }
+    document.addEventListener('keydown', onEscape)
+    return () => document.removeEventListener('keydown', onEscape)
+  }, [feedback, menu])
+
+  const closeMobileExplorer = useCallback(() => {
     if (window.matchMedia('(max-width: 800px)').matches) setSidebarOpen(false)
+  }, [])
+
+  function newChat() {
+    if (!canReset) return
+    stream.current?.abort()
+    stream.current = null
+    history.current = []
+    setEntries([])
+    setOperation(null)
+    setMenu(null)
+    setFeedback(null)
+    closeMobileExplorer()
+    input.current?.reset()
   }
 
   async function openFolder(imported?: FileList) {
-    setOperation('local')
+    setOperation('folder')
+    setFeedback(null)
     try {
       const folder = imported ? await importProjectFiles(imported) : await openProjectDirectory()
       history.current = []
       setEntries(current => current.map(entry => entry.kind === 'edit' && entry.review.status === 'pending' && !entry.review.simulation
         ? { ...entry, review: { ...entry.review, status: 'expired' } } : entry))
       setWorkspace(folder)
-      setSidebarOpen(window.matchMedia('(min-width: 801px)').matches)
-      notice(`${folder.name} • ${quantity(folder.paths.length, 'arquivo')} de texto${folder.readOnly ? ' • Somente leitura' : ''}. Use @ para anexar arquivos.`, 'success')
+      setSidebarOpen(true)
     } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return
       closeMobileExplorer()
-      const cancelled = error instanceof DOMException && error.name === 'AbortError'
-      append({ kind: 'notice', tone: cancelled ? 'info' : 'warning', text: errorText(error), canImport: !cancelled && !imported })
+      setFeedback({ text: errorText(error), tone: 'warning', canImport: !imported })
     } finally {
       setOperation(null)
       input.current?.focus()
     }
   }
 
-  async function viewFile(path: string) {
+  const attachFile = useCallback((path: string) => {
+    closeMobileExplorer()
+    input.current?.attach(path)
+  }, [closeMobileExplorer])
+
+  const viewFile = useCallback(async (path: string) => {
     closeMobileExplorer()
     setOperation('local')
     try {
@@ -135,7 +168,7 @@ export default function App() {
       setOperation(null)
       input.current?.focus()
     }
-  }
+  }, [append, closeMobileExplorer, notice])
 
   async function chat(prompt: string, demo = false) {
     const controller = new AbortController()
@@ -209,12 +242,15 @@ export default function App() {
         }
       }
     } catch (error) {
+      if (stream.current !== controller) return
       if (signal.aborted) notice('Resposta interrompida.')
       else notice(errorText(error), 'error')
     } finally {
-      stream.current = null
-      setOperation(null)
-      input.current?.focus()
+      if (stream.current === controller) {
+        stream.current = null
+        setOperation(null)
+        input.current?.focus()
+      }
     }
   }
 
@@ -249,59 +285,60 @@ export default function App() {
 
   async function run(text: string) {
     if (busy || !text.trim()) return
-    input.current?.remember(text)
     setMenu(null)
+    setFeedback(null)
     const parsed = parseCommand(text)
-    const name = parsed?.command?.name
-    if (parsed && !parsed.argument && (name === '/model' || name === '/api')) {
-      setMenu(name === '/api' ? 'api' : 'model')
-      return
+    if (!parsed) {
+      append({ kind: 'input', text })
+      return chat(text)
     }
-    if (name === '/clear' && !parsed?.argument) {
-      history.current = []
-      setEntries([])
-      input.current?.focus()
-      return
-    }
-    append({ kind: 'input', text })
-    if (!parsed) return chat(text)
-    if (!parsed.command) {
+    const { command, argument } = parsed
+    if (!command) {
       notice(`Comando desconhecido: ${parsed.word}. Use /help para ver as opções.`, 'warning')
       return
     }
-    if (parsed.argument && name !== '/model' && name !== '/api') {
-      notice(`Uso: ${parsed.command.usage}`, 'warning')
+    const { name } = command
+    if (!argument && (name === '/model' || name === '/api')) {
+      setMenu(name === '/api' ? 'api' : 'model')
       return
     }
+    if (argument && name !== '/model' && name !== '/api') {
+      notice(`Uso: ${command.usage}`, 'warning')
+      return
+    }
+    if (name === '/clear') return newChat()
+    if (name === '/open') return openFolder()
+    if (name === '/demo') return chat(text, true)
     try {
       switch (name) {
-        case '/help': append({ kind: 'help' }); break
-        case '/open': return await openFolder()
+        case '/help':
+          append({ kind: 'help' })
+          break
         case '/files':
-          if (!workspace) notice('Nenhuma pasta aberta. Use /open para selecionar um projeto.', 'warning')
+          if (!workspace) setFeedback({ text: 'Abra uma pasta para ver seus arquivos.', tone: 'warning' })
           else append({ kind: 'tree', text: `${workspace.name}/\n${formatTree(await listFiles()) || '(pasta vazia)'}` })
           break
-        case '/demo': return await chat(text, true)
         case '/api': {
-          const url = normalizeApiUrl(parsed.argument)
+          const url = normalizeApiUrl(argument)
           if (url !== apiUrl) history.current = []
           setApiUrl(url)
-          if (!saveSetting('api', url)) notice('URL salva apenas nesta sessão.', 'warning')
+          const saved = saveSetting('api', url)
           setOperation('local')
           const online = await verify(url)
-          notice(online ? `API Python conectada: ${url}` : `API Python offline em ${url}. Modo simulação ativo.`, online ? 'success' : 'warning')
+          const result = online ? 'API conectada.' : 'API offline. Modo de simulação ativo.'
+          setFeedback({ text: saved ? result : `${result} URL salva apenas nesta sessão.`, tone: online ? 'success' : 'warning' })
           break
         }
         case '/model': {
-          const model = validateModel(parsed.argument)
+          const model = validateModel(argument)
           setModel(model)
-          if (!saveSetting('model', model)) notice('Checkpoint salvo apenas nesta sessão.', 'warning')
-          notice(`Modelo ativo: ${model}`, 'success')
+          const saved = saveSetting('model', model)
+          setFeedback({ text: `Modelo ativo: ${model}${saved ? '' : ' (apenas nesta sessão)'}`, tone: 'success' })
           break
         }
       }
     } catch (error) {
-      notice(errorText(error), 'error')
+      setFeedback({ tone: 'error', text: errorText(error) })
     } finally {
       setOperation(null)
       input.current?.focus()
@@ -310,16 +347,41 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      <Header apiUrl={apiUrl} status={status} model={model} menu={menu} setMenu={setMenu} disabled={busy}
-        sidebarOpen={sidebarOpen} toggleSidebar={() => { setMenu(null); setSidebarOpen(!sidebarOpen) }} onCommand={run} />
+      <Header
+        apiUrl={apiUrl} status={status} model={model} menu={menu} setMenu={setMenu} disabled={busy}
+        canReset={canReset} onNewChat={newChat} folderName={workspace?.name} openingFolder={operation === 'folder'}
+        sidebarOpen={sidebarOpen} toggleSidebar={() => { setMenu(null); setSidebarOpen(!sidebarOpen) }} onCommand={run}
+      />
       <div className="relative flex min-h-0 flex-1">
-        {sidebarOpen && <Sidebar key={workspace?.id} workspace={workspace} onClose={() => setSidebarOpen(false)} disabled={busy}
-          onOpen={() => run('/open')} onView={viewFile} onAttach={path => { closeMobileExplorer(); input.current?.attach(path) }} />}
-        <main className="terminal-shell" aria-label="Terminal Voxelcraft">
-          <TerminalOutput entries={entries} streaming={operation === 'stream'} disabled={busy} readOnly={workspace?.readOnly ?? false}
-            onCommand={run} onReview={reviewEdit} onImport={() => importer.current?.click()} />
-          <CommandInput ref={input} workspace={workspace} streaming={operation === 'stream'} disabled={busy}
-            onCommand={run} onCancel={() => stream.current?.abort()} onFolder={() => workspace ? setSidebarOpen(true) : run('/open')} />
+        <Sidebar
+          workspace={workspace} open={sidebarOpen} onClose={() => setSidebarOpen(false)} disabled={busy}
+          onOpen={() => run('/open')} onView={viewFile} onAttach={attachFile}
+        />
+        <main className="chat-shell" aria-label="PCode AI">
+          {feedback && (
+            <div className="feedback popover" role="status">
+              {feedback.tone === 'success' ? <CircleCheck className="text-emerald-400" size={17} /> : <CircleAlert className="text-amber-300" size={17} />}
+              <div>
+                {feedback.text}
+                {feedback.canImport && (
+                  <div className="mt-3">
+                    <button type="button" className="secondary-button" disabled={busy} onClick={() => importer.current?.click()}>Importar pasta para leitura</button>
+                  </div>
+                )}
+              </div>
+              <button type="button" aria-label="Dispensar aviso" className="icon-button" onClick={() => setFeedback(null)}><X size={16} /></button>
+            </div>
+          )}
+          <TerminalOutput
+            entries={entries} streaming={operation === 'stream'} disabled={busy} readOnly={workspace?.readOnly ?? false}
+            onCommand={run} onReview={reviewEdit} onSuggest={(text, chooseFile) => input.current?.suggest(text, chooseFile)}
+          />
+          <div className="composer-dock">
+            <div className="mx-auto w-full max-w-3xl">
+              <CommandInput ref={input} workspace={workspace} streaming={operation === 'stream'} disabled={busy}
+                onCommand={run} onCancel={() => stream.current?.abort()} />
+            </div>
+          </div>
         </main>
       </div>
       <input type="file" multiple hidden ref={importer} onChange={async event => {
